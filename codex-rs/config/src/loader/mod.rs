@@ -182,15 +182,8 @@ const PROJECT_LOCAL_CONFIG_DENYLIST: &[&str] = &[
 /// composed with config-style TOML merging plus field-specific handling for
 /// hooks, rules, deny-read permissions, and remote sandbox config:
 ///
-/// - system    `/etc/codex/requirements.toml` (Unix) or
-///   `%ProgramData%\OpenAI\Codex\requirements.toml` (Windows)
 /// - cloud:    enterprise-managed cloud config bundle requirements
-/// - legacy:   `/etc/codex/managed_config.toml` (Unix) reinterpreted as
-///   requirements.toml
 /// - admin:    managed preferences (*)
-///
-/// For backwards compatibility, Unix continues to load
-/// `/etc/codex/managed_config.toml` and map it to `requirements.toml`.
 ///
 /// Configuration is built up from multiple layers in the following order:
 ///
@@ -873,23 +866,17 @@ pub async fn load_requirements_toml(
     }
 }
 
-#[cfg(unix)]
-fn system_requirements_toml_file() -> io::Result<AbsolutePathBuf> {
-    AbsolutePathBuf::from_absolute_path(Path::new("/etc/codex/requirements.toml"))
-}
-
-#[cfg(windows)]
-fn system_requirements_toml_file() -> io::Result<AbsolutePathBuf> {
-    windows_system_requirements_toml_file()
-}
-
+/// Returns the system requirements file to load, if any. No platform reads a
+/// system requirements file by default; tests and callers may still supply an
+/// explicit override.
 fn system_requirements_toml_file_with_overrides(
     overrides: &LoaderOverrides,
-) -> io::Result<AbsolutePathBuf> {
-    match &overrides.system_requirements_path {
-        Some(path) => AbsolutePathBuf::from_absolute_path(path),
-        None => system_requirements_toml_file(),
-    }
+) -> io::Result<Option<AbsolutePathBuf>> {
+    overrides
+        .system_requirements_path
+        .as_ref()
+        .map(AbsolutePathBuf::from_absolute_path)
+        .transpose()
 }
 
 /// Check local managed configuration sources without loading or parsing configuration.
@@ -897,26 +884,26 @@ fn system_requirements_toml_file_with_overrides(
 /// Filesystem or managed-preference errors are returned so callers can conservatively avoid
 /// assuming that administrator-controlled configuration is absent.
 pub fn has_local_managed_configuration(codex_home: &Path) -> io::Result<bool> {
-    let system_requirements_file = system_requirements_toml_file()?;
-    has_local_managed_configuration_with_system_requirements_path(
-        codex_home,
-        system_requirements_file.as_path(),
-    )
+    has_local_managed_configuration_with_system_requirements_path(codex_home, None)
 }
 
 fn has_local_managed_configuration_with_system_requirements_path(
     codex_home: &Path,
-    system_requirements_path: &Path,
+    system_requirements_path: Option<&Path>,
 ) -> io::Result<bool> {
     #[cfg(windows)]
     let _ = codex_home;
 
     #[cfg(not(windows))]
-    if layer_io::managed_config_default_path(codex_home).try_exists()? {
+    if let Some(managed_config_path) = layer_io::managed_config_default_path(codex_home)
+        && managed_config_path.try_exists()?
+    {
         return Ok(true);
     }
 
-    if system_requirements_path.try_exists()? {
+    if let Some(system_requirements_path) = system_requirements_path
+        && system_requirements_path.try_exists()?
+    {
         return Ok(true);
     }
 
@@ -957,22 +944,6 @@ fn windows_codex_system_dir() -> PathBuf {
         PathBuf::from(DEFAULT_PROGRAM_DATA_DIR_WINDOWS)
     });
     program_data.join("OpenAI").join("Codex")
-}
-
-#[cfg(windows)]
-fn windows_system_requirements_toml_file() -> io::Result<AbsolutePathBuf> {
-    if let Ok(path) = winreg::RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE)
-        .open_subkey_with_flags(
-            r"SOFTWARE\Policies\OpenAI\Codex",
-            winreg::enums::KEY_READ | winreg::enums::KEY_WOW64_64KEY,
-        )
-        .and_then(|key| key.get_value::<std::ffi::OsString, _>("RequirementsPath"))
-    {
-        return AbsolutePathBuf::from_absolute_path_checked(path);
-    }
-
-    let requirements_toml_file = windows_codex_system_dir().join("requirements.toml");
-    AbsolutePathBuf::try_from(requirements_toml_file)
 }
 
 #[cfg(windows)]
@@ -2214,9 +2185,9 @@ async fn load_root_checkout_project_config(
     )
 }
 /// The legacy mechanism for specifying admin-enforced configuration is to read
-/// from a file like `/etc/codex/managed_config.toml` that has the same
-/// structure as `config.toml` where fields like `approval_policy` can specify
-/// exactly one value rather than a list of allowed values.
+/// from a `managed_config.toml` file that has the same structure as
+/// `config.toml` where fields like `approval_policy` can specify exactly one
+/// value rather than a list of allowed values.
 ///
 /// If present, re-interpret `managed_config.toml` as a `requirements.toml`
 /// where each specified field is treated as a constraint. Most fields allow

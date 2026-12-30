@@ -347,8 +347,10 @@ async fn local_requirements_layers(
     overrides: &LoaderOverrides,
     loaded_managed: layer_io::LoadedConfigLayers,
 ) -> io::Result<LocalTomlLayerStack<RequirementSource>> {
-    let system_file = system_requirements_toml_file_with_overrides(overrides)?;
-    let system = load_requirements_toml(fs, &system_file).await?;
+    let system = match system_requirements_toml_file_with_overrides(overrides)? {
+        Some(system_file) => load_requirements_toml(fs, &system_file).await?,
+        None => None,
+    };
     let cloud_insertion_index = usize::from(system.is_some());
     let mut entries = Vec::new();
     entries.extend(system);

@@ -25,8 +25,8 @@ Exported from `codex_config::loader`:
 
 Precedence is **top overrides bottom**:
 
-1. `LegacyManagedConfigTomlFromMdm` (MDM-delivered `managed_config.toml`, while it is being phased out)
-2. `LegacyManagedConfigTomlFromFile` (`managed_config.toml`, while it is being phased out)
+1. `LegacyManagedConfigTomlFromMdm` (legacy MDM `managed_config.toml`; no longer loaded from the host)
+2. `LegacyManagedConfigTomlFromFile` (legacy `managed_config.toml`; no longer loaded by default)
 3. `SessionFlags` (CLI overrides, applied as dotted-path TOML writes)
 4. `Project` config (`.codex/config.toml`)
 5. `User` profile config, when present

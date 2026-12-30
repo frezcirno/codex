@@ -225,7 +225,7 @@ sandbox_mode = "danger-full-access"
         ConfigLayerSource::LegacyManagedConfigTomlFromFile { .. }
     )));
     let expected_warnings = vec![format!(
-        "Ignoring deprecated managed config file at {}; CODEX_HOME/managed_config.toml is no longer supported on Windows. Use %ProgramData%\\OpenAI\\Codex\\requirements.toml for enforced settings or config.toml for defaults.",
+        "Ignoring deprecated managed config file at {}; CODEX_HOME/managed_config.toml is no longer supported on Windows. Use config.toml for defaults.",
         managed_config_path.display()
     )];
     assert_eq!(stack.startup_warnings(), Some(expected_warnings.as_slice()));
@@ -243,13 +243,13 @@ fn windows_local_managed_configuration_ignores_legacy_file_but_detects_requireme
 
     let legacy_only = has_local_managed_configuration_with_system_requirements_path(
         &codex_home,
-        &system_requirements_path,
+        Some(&system_requirements_path),
     )
     .expect("check legacy-only managed configuration");
     std::fs::write(&system_requirements_path, "").expect("write system requirements");
     let with_system_requirements = has_local_managed_configuration_with_system_requirements_path(
         &codex_home,
-        &system_requirements_path,
+        Some(&system_requirements_path),
     )
     .expect("check system managed configuration");
 

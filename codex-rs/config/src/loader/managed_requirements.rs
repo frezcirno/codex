@@ -277,8 +277,10 @@ async fn load_requirements_layers(
             managed_preferences_requirements_layer = None;
         }
 
-        let requirements_file = system_requirements_toml_file_with_overrides(overrides)?;
-        system_requirements_layer = load_requirements_toml(fs, &requirements_file).await?;
+        system_requirements_layer = match system_requirements_toml_file_with_overrides(overrides)? {
+            Some(requirements_file) => load_requirements_toml(fs, &requirements_file).await?,
+            None => None,
+        };
     } else {
         managed_preferences_requirements_layer = None;
     }

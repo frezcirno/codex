@@ -1,7 +1,8 @@
-//! Loads administrator configuration only from forced macOS preferences.
+//! Loads administrator requirements only from forced macOS preferences.
 //!
 //! Ordinary user defaults must never become trusted managed configuration layers.
-//! Forced values must be strings containing base64-encoded TOML.
+//! Forced values must be strings containing base64-encoded TOML. Legacy
+//! `config_toml_base64` managed config preferences are no longer read.
 
 use super::LayerOptions;
 use crate::RequirementsLayerEntry;
@@ -46,10 +47,7 @@ pub(super) fn managed_preferences_requirements_source() -> RequirementSource {
 }
 
 pub(super) fn has_managed_preferences() -> io::Result<bool> {
-    Ok(
-        load_managed_preference(MANAGED_PREFERENCES_CONFIG_KEY)?.is_some()
-            || load_managed_preference(MANAGED_PREFERENCES_REQUIREMENTS_KEY)?.is_some(),
-    )
+    Ok(load_managed_preference(MANAGED_PREFERENCES_REQUIREMENTS_KEY)?.is_some())
 }
 
 pub(crate) async fn load_managed_admin_config_layer(
@@ -57,38 +55,15 @@ pub(crate) async fn load_managed_admin_config_layer(
     options: LayerOptions,
     base_dir: &Path,
 ) -> io::Result<Option<ManagedAdminConfigLayer>> {
-    if let Some(encoded) = override_base64 {
-        let trimmed = encoded.trim();
-        return if trimmed.is_empty() {
-            Ok(None)
-        } else {
-            parse_managed_config_base64(trimmed, options, base_dir).map(Some)
-        };
+    let Some(encoded) = override_base64 else {
+        return Ok(None);
+    };
+    let trimmed = encoded.trim();
+    if trimmed.is_empty() {
+        Ok(None)
+    } else {
+        parse_managed_config_base64(trimmed, options, base_dir).map(Some)
     }
-
-    let base_dir = base_dir.to_path_buf();
-    match task::spawn_blocking(move || load_managed_admin_config(options, &base_dir)).await {
-        Ok(result) => result,
-        Err(join_err) => {
-            if join_err.is_cancelled() {
-                tracing::error!("Managed config load task was cancelled");
-            } else {
-                tracing::error!("Managed config load task failed: {join_err}");
-            }
-            Err(io::Error::other("Failed to load managed config"))
-        }
-    }
-}
-
-fn load_managed_admin_config(
-    options: LayerOptions,
-    base_dir: &Path,
-) -> io::Result<Option<ManagedAdminConfigLayer>> {
-    load_managed_preference(MANAGED_PREFERENCES_CONFIG_KEY)?
-        .as_deref()
-        .map(str::trim)
-        .map(|encoded| parse_managed_config_base64(encoded, options, base_dir))
-        .transpose()
 }
 
 pub(crate) async fn load_managed_admin_requirements_layer(

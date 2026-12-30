@@ -16,9 +16,6 @@ use std::path::Path;
 use std::path::PathBuf;
 use toml::Value as TomlValue;
 
-#[cfg(unix)]
-const CODEX_MANAGED_CONFIG_SYSTEM_PATH: &str = "/etc/codex/managed_config.toml";
-
 #[derive(Debug, Clone)]
 pub(super) struct MangedConfigFromFile {
     pub managed_config: TomlValue,
@@ -33,7 +30,7 @@ pub(super) struct ManagedConfigFromMdm {
 
 #[derive(Debug, Clone)]
 pub(super) struct LoadedConfigLayers {
-    /// If present, data read from a file such as `/etc/codex/managed_config.toml`.
+    /// If present, data read from a `managed_config.toml` file.
     pub managed_config: Option<MangedConfigFromFile>,
     /// If present, data read from managed preferences (macOS only).
     pub managed_config_from_mdm: Option<ManagedConfigFromMdm>,
@@ -66,37 +63,40 @@ pub(super) async fn load_config_layers_internal(
     let ignore_default_managed_config = false;
 
     let managed_config_path = match managed_config_path {
-        Some(path) => AbsolutePathBuf::from_absolute_path(path)?,
-        None => AbsolutePathBuf::from_absolute_path(managed_config_default_path(codex_home))?,
+        Some(path) => Some(AbsolutePathBuf::from_absolute_path(path)?),
+        None => managed_config_default_path(codex_home)
+            .map(AbsolutePathBuf::from_absolute_path)
+            .transpose()?,
     };
 
     #[cfg(windows)]
-    let startup_warnings = if ignore_default_managed_config {
-        let path_uri = PathUri::from_abs_path(&managed_config_path);
-        match fs
-            .get_metadata(
-                &path_uri,
-                GetMetadataOptions::default(),
-                /*sandbox*/ None,
-            )
-            .await
-        {
-            Ok(_) => vec![format!(
-                "Ignoring deprecated managed config file at {}; CODEX_HOME/managed_config.toml is no longer supported on Windows. Use %ProgramData%\\OpenAI\\Codex\\requirements.toml for enforced settings or config.toml for defaults.",
-                managed_config_path.as_path().display()
-            )],
-            Err(err) if err.kind() == io::ErrorKind::NotFound => Vec::new(),
-            Err(err) => {
-                tracing::debug!(
-                    error = %err,
-                    path = %managed_config_path.as_path().display(),
-                    "Failed to check deprecated managed config file"
-                );
-                Vec::new()
+    let startup_warnings = match (ignore_default_managed_config, managed_config_path.as_ref()) {
+        (true, Some(managed_config_path)) => {
+            let path_uri = PathUri::from_abs_path(managed_config_path);
+            match fs
+                .get_metadata(
+                    &path_uri,
+                    GetMetadataOptions::default(),
+                    /*sandbox*/ None,
+                )
+                .await
+            {
+                Ok(_) => vec![format!(
+                    "Ignoring deprecated managed config file at {}; CODEX_HOME/managed_config.toml is no longer supported on Windows. Use config.toml for defaults.",
+                    managed_config_path.as_path().display()
+                )],
+                Err(err) if err.kind() == io::ErrorKind::NotFound => Vec::new(),
+                Err(err) => {
+                    tracing::debug!(
+                        error = %err,
+                        path = %managed_config_path.as_path().display(),
+                        "Failed to check deprecated managed config file"
+                    );
+                    Vec::new()
+                }
             }
         }
-    } else {
-        Vec::new()
+        _ => Vec::new(),
     };
     #[cfg(not(windows))]
     let startup_warnings = Vec::new();
@@ -108,17 +108,20 @@ pub(super) async fn load_config_layers_internal(
     let managed_config = if ignore_default_managed_config {
         None
     } else {
-        read_config_from_path(
-            fs,
-            &managed_config_path,
-            /*log_missing_as_info*/ false,
-            options,
-        )
-        .await?
-        .map(|loaded| MangedConfigFromFile {
-            managed_config: loaded,
-            file: managed_config_path,
-        })
+        match managed_config_path {
+            Some(managed_config_path) => read_config_from_path(
+                fs,
+                &managed_config_path,
+                /*log_missing_as_info*/ false,
+                options,
+            )
+            .await?
+            .map(|loaded| MangedConfigFromFile {
+                managed_config: loaded,
+                file: managed_config_path,
+            }),
+            None => None,
+        }
     };
 
     #[cfg(target_os = "macos")]
@@ -201,18 +204,19 @@ pub(super) async fn read_config_from_path(
     }
 }
 
-/// Return the legacy managed config path.
+/// Return the legacy managed config path, if the platform loads one by default.
 ///
-/// On Windows, the default path is only checked so callers can warn that it is ignored.
-pub(super) fn managed_config_default_path(codex_home: &Path) -> PathBuf {
+/// Unix does not read a legacy managed config file by default. On Windows, the
+/// default path is only checked so callers can warn that it is ignored.
+pub(super) fn managed_config_default_path(codex_home: &Path) -> Option<PathBuf> {
     #[cfg(unix)]
     {
         let _ = codex_home;
-        PathBuf::from(CODEX_MANAGED_CONFIG_SYSTEM_PATH)
+        None
     }
 
     #[cfg(not(unix))]
     {
-        codex_home.join("managed_config.toml")
+        Some(codex_home.join("managed_config.toml"))
     }
 }

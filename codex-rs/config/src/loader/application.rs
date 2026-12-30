@@ -49,12 +49,14 @@ pub async fn load_local_application_requirements(
             ..Default::default()
         });
     }
-    let system_path = super::system_requirements_toml_file_with_overrides(overrides)?;
-    let system = super::load_requirements_toml(fs, &system_path)
-        .await?
-        .map(application_layer)
-        .transpose()?
-        .flatten();
+    let system = match super::system_requirements_toml_file_with_overrides(overrides)? {
+        Some(system_path) => super::load_requirements_toml(fs, &system_path)
+            .await?
+            .map(application_layer)
+            .transpose()?
+            .flatten(),
+        None => None,
+    };
     #[cfg(target_os = "macos")]
     let mdm = {
         super::refresh_managed_preferences(overrides).await?;
